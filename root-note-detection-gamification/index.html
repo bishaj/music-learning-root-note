@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}</style></head><body>
+<title>Degree Drill</title>
+<style>
+/* one column: question, 7 big buttons, progress */
+:root{--bg:#eef1f6;--fg:#172033;--mute:#5b6579;--card:#fff;--line:#cfd6e3;--accent:#3346c9;--good:#17734a;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111624;--fg:#e8ecf5;--mute:#9ba5ba;--card:#1b2234;--line:#323c55;--accent:#93a2ff;--good:#62d29b;--bad:#ff8d85;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111624;--fg:#e8ecf5;--mute:#9ba5ba;--card:#1b2234;--line:#323c55;--accent:#93a2ff;--good:#62d29b;--bad:#ff8d85;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}
+main{max-width:440px;margin:auto;padding-block:20px;padding-inline:16px;display:grid;gap:16px}
+h1{font-size:1.1rem;margin:0}h2{font-size:1rem;margin:8px 0 0}
+.sub{color:var(--mute);font-size:.85rem;margin:0}
+.q{text-align:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
+.big{font:700 3rem/1.2 Georgia,serif}
+#msg{min-height:3em;margin:0;font-weight:600}
+.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{font:600 1.3rem system-ui;min-height:60px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--accent)}
+button:disabled{opacity:.5}
+.chips{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.chips button{font-size:1rem;min-height:44px}
+.chips button[aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.go{background:var(--accent);color:var(--bg);width:100%}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+</style>
+<main>
+<div><h1>Degree Drill</h1><p class="sub" id="sync">Loading your progress…</p></div>
+<div><p class="sub">Roots to practice (tap to add or remove)</p><div class="chips" id="chips"></div><p class="sub"><button type="button" id="easy" style="font-size:.9rem;min-height:36px">Easy: C G D</button> <button type="button" id="all" style="font-size:.9rem;min-height:36px">All 12</button></p></div>
+<div class="q"><div class="sub">Root</div><div class="big" id="root">C</div><div id="ask">Press Start</div><p id="msg" role="status"></p></div>
+<div class="keys" id="keys"></div>
+<p style="display:flex;justify-content:space-between;align-items:center;margin:0"><strong id="streak">Streak: 0</strong><button type="button" id="mute" style="font-size:.9rem;min-height:40px">Sound: on</button></p>
+<button class="go" id="go">Start</button>
+<h2>Your progress</h2>
+<p class="sub">Speed is the average time of correct answers. Fast: under 2 s. Medium: 2 to 5 s. Slow: over 5 s.</p>
+<p id="total"></p>
+<table><thead><tr><th>Root</th><th>Accuracy</th><th>Avg time</th><th>Level</th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script>
+const SCALES={C:"C D E F G A B",G:"G A B C D E F♯",D:"D E F♯ G A B C♯",A:"A B C♯ D E F♯ G♯",E:"E F♯ G♯ A B C♯ D♯",B:"B C♯ D♯ E F♯ G♯ A♯","F♯":"F♯ G♯ A♯ B C♯ D♯ E♯",F:"F G A B♭ C D E","B♭":"B♭ C D E♭ F G A","E♭":"E♭ F G A♭ B♭ C D","A♭":"A♭ B♭ C D♭ E♭ F G","D♭":"D♭ E♭ F G♭ A♭ B♭ C"};
+const $=id=>document.getElementById(id);
+let sel=["C","G","D"],setRef=null,touched=false,saved={},pending=[],ref=null,cur=null,t0=0,last="",saving=false,timer;
+function add(s,a){const r=s[a.r]||{n:0,ok:0,ms:0};s[a.r]={n:r.n+1,ok:r.ok+(a.ok?1:0),ms:r.ms+(a.ok?a.ms:0)}}
+const level=ms=>ms<2000?"Fast":ms<=5000?"Medium":"Slow";
+function draw(){
+ const s=JSON.parse(JSON.stringify(saved));pending.forEach(a=>add(s,a));
+ let n=0,ok=0,ms=0;$("rows").textContent="";
+ for(const k in SCALES){const r=s[k];if(r){n+=r.n;ok+=r.ok;ms+=r.ms}
+  const tr=$("rows").insertRow();
+  [k,r?Math.round(r.ok/r.n*100)+"%":"–",r&&r.ok?(r.ms/r.ok/1000).toFixed(1)+" s":"–",r&&r.ok?level(r.ms/r.ok):"–"].forEach(v=>tr.insertCell().textContent=v)}
+ $("total").textContent=n?`${n} answers, ${Math.round(ok/n*100)}% correct`+(ok?`, ${level(ms/ok)} overall`:""):"No answers yet.";
+}
+let local=false;
+function saveLocal(){
+ pending.splice(0).forEach(a=>add(saved,a));
+ try{localStorage.setItem("progress",JSON.stringify(saved));$("sync").textContent="Saved in this browser only (no sync)"}
+ catch(e){$("sync").textContent="This browser blocks saving. Progress will be lost when you close the page."}
+}
+function goLocal(){
+ if(local)return;local=true;ref=null;setRef=null;clearTimeout(timer);
+ try{saved=JSON.parse(localStorage.getItem("progress"))||{}}catch(e){saved={}}
+ saveLocal();draw();
+}
+async function save(){
+ if(local){saveLocal();draw();return}
+ if(!ref||saving||!pending.length)return;saving=true;clearTimeout(timer);
+ let good=false;
+ try{const snap=await ref.get();const s=snap.exists?JSON.parse(JSON.stringify(snap.data().roots||{})):{};
+  const batch=pending.slice();batch.forEach(a=>add(s,a));await ref.set({roots:s});
+  saved=s;pending.splice(0,batch.length);good=true;$("sync").textContent="Synced to your account"}
+ catch(e){
+  if(!["unavailable","resource_exhausted"].includes(e&&e.code)){saving=false;goLocal();return}
+  $("sync").textContent="Not saved yet. Retrying, keep this page open."}
+ saving=false;draw();if(pending.length)timer=setTimeout(save,good?500:5000);
+}
+function next(){
+ const roots=sel;let r,d,key;
+ do{r=roots[Math.random()*roots.length|0];d=1+(Math.random()*7|0);key=r+d}while(key===last);
+ last=key;const notes=SCALES[r].split(" ");cur={r,d,note:notes[d-1]};
+ $("root").textContent=r;$("ask").textContent=`Which number is ${cur.note}?`;
+ [...$("keys").children].forEach(b=>b.disabled=false);t0=performance.now();
+}
+function answer(d){
+ if(!cur)return;const ms=Math.round(performance.now()-t0),ok=d===cur.d,q=cur;cur=null;
+ [...$("keys").children].forEach(b=>b.disabled=true);
+ $("msg").textContent=ok?`Correct in ${(ms/1000).toFixed(1)} s (${level(ms)})`:`No, ${q.note} is ${q.d} in ${q.r}`;
+ $("msg").style.color=ok?"var(--good)":"var(--bad)";
+ streak=ok?streak+1:0;best=Math.max(best,streak);
+ $("streak").textContent=`Streak: ${streak} (best this visit: ${best})`;
+ wake();
+ if(!ok)play([196,147],"sawtooth");
+ else if(streak%5===0){play([523,659,784,1047,1319],"triangle");$("msg").textContent+=`. ${streak} in a row!`}
+ else play(ms<2000?[659,880,1175]:[659,880],"triangle");
+ pending.push({r:q.r,ok,ms});draw();save();
+ timer2=setTimeout(next,ok?700:1800);
+}
+let timer2,ac=null,muted=false,streak=0,best=0;
+try{muted=localStorage.getItem("muted")==="1"}catch(e){}
+function wake(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function play(notes,type){
+ if(muted||!ac)return;
+ notes.forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.09;
+  o.type=type;o.frequency.value=f;g.gain.setValueAtTime(.15,t);g.gain.exponentialRampToValueAtTime(.001,t+.18);
+  o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.2)});
+}
+const muteLabel=()=>$("mute").textContent="Sound: "+(muted?"off":"on");
+$("mute").onclick=()=>{muted=!muted;wake();muteLabel();try{localStorage.setItem("muted",muted?"1":"0")}catch(e){}};
+muteLabel();
+function drawChips(){[...$("chips").children].forEach(b=>b.setAttribute("aria-pressed",sel.includes(b.textContent)))}
+function choose(list){
+ if(!list.length)return;
+ sel=Object.keys(SCALES).filter(k=>list.includes(k));touched=true;drawChips();
+ try{localStorage.setItem("roots",JSON.stringify(sel))}catch(e){}
+ if(setRef)setRef.set({sel}).catch(()=>{$("sync").textContent="Root choice not synced. Tap a root again to retry."});
+ if(cur&&!sel.includes(cur.r))next();
+}
+for(const k in SCALES){const b=document.createElement("button");b.type="button";b.textContent=k;b.onclick=()=>choose(sel.includes(k)?sel.filter(x=>x!==k):[...sel,k]);$("chips").append(b)}
+$("easy").onclick=()=>choose(["C","G","D"]);
+$("all").onclick=()=>choose(Object.keys(SCALES));
+try{const v=JSON.parse(localStorage.getItem("roots"));if(v&&v.length)sel=v}catch(e){}
+drawChips();
+for(let i=1;i<=7;i++){const b=document.createElement("button");b.textContent=i;b.disabled=true;b.onclick=()=>answer(i);$("keys").append(b)}
+document.addEventListener("keydown",e=>{if(/^[1-7]$/.test(e.key))answer(+e.key)});
+$("go").onclick=()=>{wake();$("go").hidden=true;$("msg").textContent="";next()};
+draw();
+(async()=>{
+ const fail=goLocal;
+ try{const db=await window.claude?.use("db"),user=await window.claude?.use("user"),id=await user?.id();
+  if(!db||!id||await user.can("data.write")===false)return fail();
+  ref=db.doc(`data/users/${id}/progress`);
+  setRef=db.doc(`data/users/${id}/settings`);
+  if(touched)setRef.set({sel}).catch(()=>{});
+  setRef.onSnapshot(s=>{const v=s.exists&&s.data().sel;if(v&&v.length){sel=[...v];drawChips();if(cur&&!sel.includes(cur.r))next()}},()=>{});
+  ref.onSnapshot(s=>{if(saving)return;saved=s.exists?s.data().roots||{}:{};$("sync").textContent="Synced to your account";draw();save()},fail);
+ }catch(e){fail()}
+})();
+</script>
+
+</body></html>
