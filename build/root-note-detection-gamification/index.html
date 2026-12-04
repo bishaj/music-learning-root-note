@@ -21,19 +21,26 @@ button:disabled{opacity:.5}
 .chips{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .chips button{font-size:1rem;min-height:44px}
 .chips button[aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.modes button{font-size:1rem;min-height:44px}
+.modes button[aria-pressed="true"]{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+#ask.chords{font:700 1.8rem/1.6 Georgia,serif;display:grid;grid-template-columns:repeat(4,1fr)}
+#ask.chords small{display:block;font:600 1.4rem system-ui;color:var(--accent)}
 .go{background:var(--accent);color:var(--bg);width:100%}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
 </style>
 <main>
 <div><h1>Degree Drill</h1><p class="sub" id="sync">Loading your progress…</p></div>
+<div class="modes"><button type="button" id="m1" aria-pressed="true">1 note</button><button type="button" id="m4" aria-pressed="false">4 chords</button></div>
 <div><p class="sub">Roots to practice (tap to add or remove)</p><div class="chips" id="chips"></div><p class="sub"><button type="button" id="easy" style="font-size:.9rem;min-height:36px">Easy: C G D</button> <button type="button" id="all" style="font-size:.9rem;min-height:36px">All 12</button></p></div>
 <div class="q"><div class="sub">Root</div><div class="big" id="root">C</div><div id="ask">Press Start</div><p id="msg" role="status"></p></div>
 <div class="keys" id="keys"></div>
+<button type="button" id="undo" hidden style="font-size:1rem;min-height:44px">Undo last number</button>
 <p style="display:flex;justify-content:space-between;align-items:center;margin:0"><strong id="streak">Streak: 0</strong><button type="button" id="mute" style="font-size:.9rem;min-height:40px">Sound: on</button></p>
 <button class="go" id="go">Start</button>
 <h2>Your progress</h2>
-<p class="sub">Speed is the average time of correct answers. Fast: under 2 s. Medium: 2 to 5 s. Slow: over 5 s.</p>
+<p class="sub" id="rule"></p>
 <p id="total"></p>
 <table><thead><tr><th>Root</th><th>Accuracy</th><th>Avg time</th><th>Level</th></tr></thead><tbody id="rows"></tbody></table>
 </main>
@@ -42,13 +49,19 @@ const SCALES={C:"C D E F G A B",G:"G A B C D E F♯",D:"D E F♯ G A B C♯",A:"
 const $=id=>document.getElementById(id);
 let sel=["C","G","D"],setRef=null,touched=false,saved={},pending=[],ref=null,cur=null,t0=0,last="",saving=false,timer;
 function add(s,a){const r=s[a.r]||{n:0,ok:0,ms:0};s[a.r]={n:r.n+1,ok:r.ok+(a.ok?1:0),ms:r.ms+(a.ok?a.ms:0)}}
-const level=ms=>ms<2000?"Fast":ms<=5000?"Medium":"Slow";
+let mode=1,typed=[];
+try{if(localStorage.getItem("mode")==="4")mode=4}catch(e){}
+const LIMITS={1:[2,5],4:[6,12]};
+const level=ms=>ms<LIMITS[mode][0]*1000?"Fast":ms<=LIMITS[mode][1]*1000?"Medium":"Slow";
+const statKey=r=>mode===4?r+"|4":r;
 function draw(){
  const s=JSON.parse(JSON.stringify(saved));pending.forEach(a=>add(s,a));
  let n=0,ok=0,ms=0;$("rows").textContent="";
- for(const k in SCALES){const r=s[k];if(r){n+=r.n;ok+=r.ok;ms+=r.ms}
+ for(const k in SCALES){const r=s[statKey(k)];if(r){n+=r.n;ok+=r.ok;ms+=r.ms}
   const tr=$("rows").insertRow();
   [k,r?Math.round(r.ok/r.n*100)+"%":"–",r&&r.ok?(r.ms/r.ok/1000).toFixed(1)+" s":"–",r&&r.ok?level(r.ms/r.ok):"–"].forEach(v=>tr.insertCell().textContent=v)}
+ const [f,m]=LIMITS[mode];
+ $("rule").textContent=`${mode===4?"4 chords":"1 note"} mode. Speed is the average time of correct answers. Fast: under ${f} s. Medium: ${f} to ${m} s. Slow: over ${m} s.`;
  $("total").textContent=n?`${n} answers, ${Math.round(ok/n*100)}% correct`+(ok?`, ${level(ms/ok)} overall`:""):"No answers yet.";
 }
 let local=false;
@@ -74,27 +87,52 @@ async function save(){
   $("sync").textContent="Not saved yet. Retrying, keep this page open."}
  saving=false;draw();if(pending.length)timer=setTimeout(save,good?500:5000);
 }
+function keys(on){[...$("keys").children].forEach((b,i)=>b.disabled=!on||(mode===4&&i===6))}
+function showChords(){
+ $("ask").textContent="";
+ cur.chords.forEach((c,i)=>{const el=document.createElement("span"),n=document.createElement("small");
+  el.textContent=c;n.textContent=typed[i]||"_";el.append(n);$("ask").append(el)});
+ $("undo").disabled=!typed.length;
+}
 function next(){
- const roots=sel;let r,d,key;
- do{r=roots[Math.random()*roots.length|0];d=1+(Math.random()*7|0);key=r+d}while(key===last);
- last=key;const notes=SCALES[r].split(" ");cur={r,d,note:notes[d-1]};
- $("root").textContent=r;$("ask").textContent=`Which number is ${cur.note}?`;
- [...$("keys").children].forEach(b=>b.disabled=false);t0=performance.now();
+ clearTimeout(timer2);typed=[];
+ const roots=sel;let r,d,key,degs;
+ do{r=roots[Math.random()*roots.length|0];
+  if(mode===4){const pool=[1,2,3,4,5,6];degs=[0,1,2,3].map(()=>pool.splice(Math.random()*pool.length|0,1)[0]);key=r+degs.join("")}
+  else{d=1+(Math.random()*7|0);key=r+d}
+ }while(key===last);
+ last=key;const notes=SCALES[r].split(" ");$("root").textContent=r;
+ $("ask").className=mode===4?"chords":"";$("undo").hidden=mode!==4;
+ if(mode===4){cur={r,degs,chords:degs.map(x=>notes[x-1]+([2,3,6].includes(x)?"m":""))};showChords()}
+ else{cur={r,d,note:notes[d-1]};$("ask").textContent=`Which number is ${cur.note}?`}
+ keys(true);t0=performance.now();
 }
 function answer(d){
- if(!cur)return;const ms=Math.round(performance.now()-t0),ok=d===cur.d,q=cur;cur=null;
- [...$("keys").children].forEach(b=>b.disabled=true);
- $("msg").textContent=ok?`Correct in ${(ms/1000).toFixed(1)} s (${level(ms)})`:`No, ${q.note} is ${q.d} in ${q.r}`;
+ if(!cur||(mode===4&&d===7))return;
+ if(mode===4){if(!typed.length)$("msg").textContent="";typed.push(d);showChords();if(typed.length<4)return}
+ const ms=Math.round(performance.now()-t0),q=cur;cur=null;
+ const ok=mode===4?typed.join()===q.degs.join():d===q.d;
+ keys(false);$("undo").disabled=true;
+ $("msg").textContent=ok?`Correct in ${(ms/1000).toFixed(1)} s (${level(ms)})`:mode===4?`No, ${q.chords.join(" ")} is ${q.degs.join(" ")} in ${q.r}`:`No, ${q.note} is ${q.d} in ${q.r}`;
  $("msg").style.color=ok?"var(--good)":"var(--bad)";
  streak=ok?streak+1:0;best=Math.max(best,streak);
  $("streak").textContent=`Streak: ${streak} (best this visit: ${best})`;
  wake();
  if(!ok)play([196,147],"sawtooth");
  else if(streak%5===0){play([523,659,784,1047,1319],"triangle");$("msg").textContent+=`. ${streak} in a row!`}
- else play(ms<2000?[659,880,1175]:[659,880],"triangle");
- pending.push({r:q.r,ok,ms});draw();save();
- timer2=setTimeout(next,ok?700:1800);
+ else play(level(ms)==="Fast"?[659,880,1175]:[659,880],"triangle");
+ pending.push({r:statKey(q.r),ok,ms});draw();save();
+ timer2=setTimeout(next,ok?(mode===4?1200:700):(mode===4?3500:1800));
 }
+function undo(){if(cur&&mode===4&&typed.length){typed.pop();showChords()}}
+$("undo").onclick=undo;
+function setMode(m){
+ if(m===mode)return;mode=m;streak=0;$("streak").textContent="Streak: 0";$("msg").textContent="";
+ try{localStorage.setItem("mode",m)}catch(e){}
+ drawMode();draw();if($("go").hidden)next();
+}
+function drawMode(){$("m1").setAttribute("aria-pressed",mode===1);$("m4").setAttribute("aria-pressed",mode===4)}
+$("m1").onclick=()=>setMode(1);$("m4").onclick=()=>setMode(4);drawMode();
 let timer2,ac=null,muted=false,streak=0,best=0;
 try{muted=localStorage.getItem("muted")==="1"}catch(e){}
 function wake(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
@@ -121,7 +159,7 @@ $("all").onclick=()=>choose(Object.keys(SCALES));
 try{const v=JSON.parse(localStorage.getItem("roots"));if(v&&v.length)sel=v}catch(e){}
 drawChips();
 for(let i=1;i<=7;i++){const b=document.createElement("button");b.textContent=i;b.disabled=true;b.onclick=()=>answer(i);$("keys").append(b)}
-document.addEventListener("keydown",e=>{if(/^[1-7]$/.test(e.key))answer(+e.key)});
+document.addEventListener("keydown",e=>{if(e.key==="Backspace")undo();if(/^[1-7]$/.test(e.key))answer(+e.key)});
 $("go").onclick=()=>{wake();$("go").hidden=true;$("msg").textContent="";next()};
 draw();
 (async()=>{
